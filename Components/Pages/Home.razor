@@ -1,0 +1,98 @@
+@page "/"
+@inject GameManager Games
+@inject NavigationManager Nav
+@implements IDisposable
+
+<PageTitle>Fia med knuff</PageTitle>
+
+<div class="lobby">
+    <header class="hero">
+        <h1>🎲 Fia med knuff</h1>
+        <p>Klassiskt svenskt brädspel i 3D – spela med vänner online.</p>
+    </header>
+
+    <div class="card">
+        <label class="field">
+            <span>Ditt namn</span>
+            <input @bind="name" @bind:event="oninput" maxlength="20" placeholder="Ange ditt namn" />
+        </label>
+
+        <div class="btn-row">
+            <button class="btn primary" @onclick="() => CreateAndGo(false)">Skapa publikt spel</button>
+            <button class="btn" @onclick="() => CreateAndGo(true)">Skapa privat spel</button>
+        </div>
+
+        <div class="join-by-code">
+            <input @bind="joinCode" placeholder="SPELKOD" maxlength="6"
+                   style="text-transform:uppercase" />
+            <button class="btn" @onclick="JoinByCode">Gå med via kod</button>
+        </div>
+        @if (error is not null)
+        {
+            <p class="error">@error</p>
+        }
+    </div>
+
+    <div class="card">
+        <h2>Öppna spel</h2>
+        @{
+            var list = Games.PublicGames();
+        }
+        @if (list.Count == 0)
+        {
+            <p class="muted">Inga öppna spel just nu – skapa ett!</p>
+        }
+        else
+        {
+            <ul class="game-list">
+                @foreach (var g in list)
+                {
+                    <li>
+                        <span><strong>@g.Code</strong> · @g.Players.Count/4 spelare</span>
+                        <button class="btn small" @onclick="() => JoinGame(g.Code)">Gå med</button>
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+</div>
+
+@code {
+    private string name = "";
+    private string joinCode = "";
+    private string? error;
+
+    protected override void OnInitialized() => Games.Events += OnEvent;
+    public void Dispose() => Games.Events -= OnEvent;
+
+    private void OnEvent(GameEvent e) => InvokeAsync(StateHasChanged);
+
+    private void CreateAndGo(bool isPrivate)
+    {
+        if (!EnsureName()) return;
+        var g = Games.Create(isPrivate);
+        Go(g.Code);
+    }
+
+    private void JoinByCode()
+    {
+        if (string.IsNullOrWhiteSpace(joinCode)) { error = "Ange en spelkod."; return; }
+        JoinGame(joinCode.Trim().ToUpperInvariant());
+    }
+
+    private void JoinGame(string code)
+    {
+        if (!EnsureName()) return;
+        if (Games.Get(code) is null) { error = "Spelet hittades inte."; return; }
+        Go(code);
+    }
+
+    private bool EnsureName()
+    {
+        if (string.IsNullOrWhiteSpace(name)) { error = "Skriv in ditt namn först."; return false; }
+        return true;
+    }
+
+    private void Go(string code)
+        => Nav.NavigateTo($"/game/{code}?name={Uri.EscapeDataString(name.Trim())}");
+}

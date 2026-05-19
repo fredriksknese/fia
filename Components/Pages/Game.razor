@@ -1,0 +1,289 @@
+@page "/game/{Code}"
+@inject GameManager Games
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<PageTitle>Fia · @Code</PageTitle>
+
+@if (game is null)
+{
+    <div class="card center">
+        <h1>Spelet hittades inte</h1>
+        <p>Koden <strong>@Code</strong> matchar inget spel.</p>
+        <a class="btn" href="/">Till startsidan</a>
+    </div>
+}
+else
+{
+    <div class="game-grid">
+        <section class="board-area">
+            <canvas id="fia-canvas"></canvas>
+
+            <div class="board-overlay">
+                @if (game.Phase == GamePhase.Lobby)
+                {
+                    <div class="panel">
+                        <h2>Väntrum</h2>
+                        <p>Dela länken så vänner kan gå med:</p>
+                        <div class="share">
+                            <input readonly value="@ShareUrl" />
+                            <button class="btn small" @onclick="CopyLink">Kopiera</button>
+                        </div>
+                        <p class="muted">Spelare: @game.Players.Count/4</p>
+                        @if (IsHost)
+                        {
+                            <button class="btn primary" disabled="@(game.Players.Count < 2)"
+                                    @onclick="StartGame">Starta spelet</button>
+                        }
+                        else
+                        {
+                            <p class="muted">Väntar på att värden startar…</p>
+                        }
+                    </div>
+                }
+                else if (game.Phase == GamePhase.Finished)
+                {
+                    <div class="panel win">
+                        <h2>🏆 @WinnerName vann!</h2>
+                        <a class="btn primary" href="/">Spela igen</a>
+                    </div>
+                }
+            </div>
+        </section>
+
+        <aside class="sidebar">
+            <div class="players">
+                @foreach (var p in game.Players)
+                {
+                    <div class="player @ColorClass(p.Color) @(p.Seat == game.CurrentSeat && game.Phase == GamePhase.Playing ? "active" : "")">
+                        <span class="dot"></span>
+                        <span class="pname">@p.Name @(p.Id == me?.Id ? "(du)" : "")</span>
+                        <span class="home">@p.Pieces.Count(x => x.Finished)/4</span>
+                        @if (!p.Connected) { <span class="off">offline</span> }
+                    </div>
+                }
+            </div>
+
+            @if (game.Phase == GamePhase.Playing)
+            {
+                <div class="turn">
+                    @if (IsMyTurn)
+                    {
+                        @if (!game.AwaitingMove)
+                        {
+                            <p>Din tur! Skaka mobilen eller tryck för att slå.</p>
+                            <button class="btn primary big" @onclick="Roll">🎲 Slå tärningen</button>
+                        }
+                        else
+                        {
+                            <p>Du slog <strong>@game.LastRoll</strong>. Välj pjäs:</p>
+                            <div class="btn-row">
+                                @foreach (var id in LegalPieces)
+                                {
+                                    <button class="btn" @onclick="() => Move(id)">Pjäs @(id + 1)</button>
+                                }
+                            </div>
+                        }
+                    }
+                    else
+                    {
+                        <p>Väntar på <strong>@game.Current?.Name</strong>…
+                            @if (game.LastRoll is int r) { <span>(slog @r)</span> }
+                        </p>
+                    }
+                </div>
+            }
+
+            <div class="media">
+                <div class="media-controls">
+                    <button class="btn small" @onclick="ToggleMic">@(micOn ? "🎙️ På" : "🔇 Av")</button>
+                    <button class="btn small" @onclick="ToggleCam">@(camOn ? "📹 På" : "🚫 Av")</button>
+                    <button class="btn small" @onclick="EnableMotion">📱 Aktivera skak</button>
+                </div>
+                <div class="video-tiles">
+                    <video id="local-video" autoplay playsinline muted></video>
+                    @foreach (var p in game.Players.Where(p => p.Id != me?.Id))
+                    {
+                        <video id="video-@p.Id" autoplay playsinline></video>
+                    }
+                </div>
+            </div>
+
+            <div class="chat">
+                <div class="messages" id="chat-scroll">
+                    @foreach (var m in game.Chat)
+                    {
+                        <div class="msg @(m.System ? "sys" : "")">
+                            @if (!m.System) { <strong>@m.Sender:</strong> }
+                            <span>@m.Text</span>
+                        </div>
+                    }
+                </div>
+                <div class="chat-input">
+                    <input @bind="chatText" @bind:event="oninput"
+                           @onkeydown="ChatKey" placeholder="Skriv ett meddelande…" />
+                    <button class="btn small" @onclick="SendChat">Skicka</button>
+                </div>
+            </div>
+        </aside>
+    </div>
+}
+
+@code {
+    [Parameter] public string Code { get; set; } = "";
+
+    private GameState? game;
+    private Player? me;
+    private string chatText = "";
+    private bool micOn = true, camOn = true;
+    private int? lastShownRoll;
+    private bool jsReady;
+    private DotNetObjectReference<Game>? selfRef;
+
+    private bool IsHost => game?.Players.FirstOrDefault()?.Id == me?.Id;
+    private bool IsMyTurn => game?.Phase == GamePhase.Playing
+        && game.Current?.Id == me?.Id && me is not null;
+    private IEnumerable<int> LegalPieces =>
+        (game is not null && me is not null && game.LastRoll is int d)
+            ? FiaRules.LegalPieceIds(me, d) : Enumerable.Empty<int>();
+    private string ShareUrl => Nav.ToAbsoluteUri($"/game/{Code}").ToString();
+    private string WinnerName =>
+        game?.Players.FirstOrDefault(p => p.Id == game.WinnerId)?.Name ?? "";
+
+    protected override void OnInitialized()
+    {
+        var g = Games.Get(Code);
+        if (g is null) return;
+        var name = QueryParam("name") ?? "";
+        var joined = Games.Join(Code, name);
+        if (joined is null) { game = g; return; }
+        (game, me) = joined.Value;
+        Games.Events += OnEvent;
+    }
+
+    private async void OnEvent(GameEvent e)
+    {
+        if (e.Code != Code) return;
+        if (e.Kind == "signal")
+        {
+            if (e.TargetPlayerId == me?.Id && jsReady)
+                await JS.InvokeVoidAsync("fiaRtc.onSignal", e.FromPlayerId, e.Payload);
+            return;
+        }
+        await InvokeAsync(async () =>
+        {
+            StateHasChanged();
+            await PushToJs();
+        });
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && game is not null && me is not null)
+        {
+            selfRef = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("fia3d.init", "fia-canvas", selfRef, me.Color.ToString());
+            await JS.InvokeVoidAsync("fiaShake.init", selfRef);
+            await JS.InvokeVoidAsync("fiaRtc.init", selfRef, me.Id);
+            jsReady = true;
+            await PushToJs();
+            await SyncPeers();
+        }
+    }
+
+    private async Task PushToJs()
+    {
+        if (!jsReady || game is null) return;
+        var dto = new
+        {
+            phase = game.Phase.ToString(),
+            currentSeat = game.CurrentSeat,
+            myId = me?.Id,
+            players = game.Players.Select(p => new
+            {
+                id = p.Id,
+                name = p.Name,
+                color = (int)p.Color,
+                seat = p.Seat,
+                isCurrent = p.Seat == game.CurrentSeat,
+                pieces = p.Pieces.Select(x => new { id = x.Id, steps = x.Steps })
+            })
+        };
+        await JS.InvokeVoidAsync("fia3d.render", dto);
+
+        if (game.LastRoll is int roll && roll != lastShownRoll)
+        {
+            lastShownRoll = roll;
+            await JS.InvokeVoidAsync("fia3d.rollDice", roll);
+        }
+        if (game.LastRoll is null) lastShownRoll = null;
+
+        await JS.InvokeVoidAsync("fiaUtil.scrollBottom", "chat-scroll");
+        await SyncPeers();
+    }
+
+    private async Task SyncPeers()
+    {
+        if (!jsReady || game is null || me is null) return;
+        var peers = game.Players.Where(p => p.Id != me.Id).Select(p => p.Id).ToArray();
+        await JS.InvokeVoidAsync("fiaRtc.syncPeers", peers, me.Id);
+    }
+
+    private void Roll() { if (IsMyTurn) Games.Roll(Code, me!.Id); }
+    private void Move(int pieceId) { if (IsMyTurn) Games.MovePiece(Code, me!.Id, pieceId); }
+    private void StartGame() => Games.Start(Code, me!.Id);
+
+    private void SendChat()
+    {
+        if (string.IsNullOrWhiteSpace(chatText) || me is null) return;
+        Games.SendChat(Code, me.Id, chatText);
+        chatText = "";
+    }
+
+    private void ChatKey(KeyboardEventArgs e) { if (e.Key == "Enter") SendChat(); }
+
+    [JSInvokable] public void OnShake() { if (IsMyTurn && !game!.AwaitingMove) { Games.Roll(Code, me!.Id); } }
+
+    [JSInvokable] public void SendSignal(string targetId, string payload)
+        => Games.Signal(Code, me!.Id, targetId, payload);
+
+    private async Task CopyLink() => await JS.InvokeVoidAsync("fiaUtil.copy", ShareUrl);
+    private async Task EnableMotion() => await JS.InvokeVoidAsync("fiaShake.requestPermission");
+    private async Task ToggleMic()
+    { micOn = !micOn; await JS.InvokeVoidAsync("fiaRtc.toggleMic", micOn); }
+    private async Task ToggleCam()
+    { camOn = !camOn; await JS.InvokeVoidAsync("fiaRtc.toggleCam", camOn); }
+
+    private string? QueryParam(string key)
+    {
+        var uri = new Uri(Nav.Uri);
+        var q = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
+        return q.TryGetValue(key, out var v) ? v.ToString() : null;
+    }
+
+    private static string ColorClass(FiaColor c) => c switch
+    {
+        FiaColor.Red => "c-red",
+        FiaColor.Blue => "c-blue",
+        FiaColor.Yellow => "c-yellow",
+        _ => "c-green"
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        Games.Events -= OnEvent;
+        if (me is not null) Games.SetConnected(Code, me.Id, false);
+        try
+        {
+            if (jsReady)
+            {
+                await JS.InvokeVoidAsync("fia3d.dispose");
+                await JS.InvokeVoidAsync("fiaRtc.dispose");
+                await JS.InvokeVoidAsync("fiaShake.dispose");
+            }
+        }
+        catch { /* circuit already gone */ }
+        selfRef?.Dispose();
+    }
+}

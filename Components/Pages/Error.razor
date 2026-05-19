@@ -1,0 +1,12 @@
+@page "/Error"
+@code {
+    [CascadingParameter] public HttpContext? HttpContext { get; set; }
+}
+
+<PageTitle>Fel</PageTitle>
+
+<div class="card center">
+    <h1>Något gick fel</h1>
+    <p>Ett oväntat fel inträffade. Försök igen.</p>
+    <a class="btn" href="/">Till startsidan</a>
+</div>
