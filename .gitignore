@@ -3,3 +3,6 @@ obj/
 *.user
 .vs/
 .DS_Store
+ngrok
+ngrok-*.tgz
+*.tgz
