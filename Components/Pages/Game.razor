@@ -153,12 +153,30 @@ else
 
     protected override void OnInitialized()
     {
-        var g = Games.Get(Code);
-        if (g is null) return;
-        var name = QueryParam("name") ?? "";
-        var joined = Games.Join(Code, name);
-        if (joined is null) { game = g; return; }
+        // Peek at the game so a valid code shows the board immediately;
+        // the actual join/reconnect happens after we can read localStorage.
+        game = Games.Get(Code);
+    }
+
+    private async Task JoinOrReconnectAsync()
+    {
+        if (Games.Get(Code) is null) return;
+
+        var storedName = await JS.InvokeAsync<string>("fiaUtil.lsGet", "fia-name");
+        var storedPid = await JS.InvokeAsync<string>("fiaUtil.lsGet", $"fia-pid-{Code}");
+        var name = QueryParam("name");
+        if (string.IsNullOrWhiteSpace(name)) name = storedName;
+
+        (GameState game, Player player)? joined = null;
+        if (!string.IsNullOrWhiteSpace(storedPid))
+            joined = Games.Rejoin(Code, storedPid);   // same browser, after refresh
+        joined ??= Games.Join(Code, name ?? "");
+
+        if (joined is null) return;
         (game, me) = joined.Value;
+        await JS.InvokeVoidAsync("fiaUtil.lsSet", $"fia-pid-{Code}", me.Id);
+        if (!string.IsNullOrWhiteSpace(me.Name))
+            await JS.InvokeVoidAsync("fiaUtil.lsSet", "fia-name", me.Name);
         Games.Events += OnEvent;
     }
 
@@ -180,8 +198,12 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender && game is not null && me is not null)
+        if (firstRender)
         {
+            await JoinOrReconnectAsync();
+            StateHasChanged();
+            if (me is null) return;
+
             selfRef = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("fia3d.init", "fia-canvas", selfRef, me.Color.ToString());
             await JS.InvokeVoidAsync("fiaShake.init", selfRef);

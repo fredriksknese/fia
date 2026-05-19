@@ -247,6 +247,8 @@
     window.fia3d = fia3d;
     window.fiaUtil = {
         copy(text) { navigator.clipboard && navigator.clipboard.writeText(text); },
-        scrollBottom(id) { const e = document.getElementById(id); if (e) e.scrollTop = e.scrollHeight; }
+        scrollBottom(id) { const e = document.getElementById(id); if (e) e.scrollTop = e.scrollHeight; },
+        lsGet(key) { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } },
+        lsSet(key, val) { try { localStorage.setItem(key, val); } catch (e) { } }
     };
 })();

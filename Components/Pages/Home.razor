@@ -1,6 +1,7 @@
 @page "/"
 @inject GameManager Games
 @inject NavigationManager Nav
+@inject IJSRuntime JS
 @implements IDisposable
 
 <PageTitle>Fia med knuff</PageTitle>
@@ -65,26 +66,35 @@
     protected override void OnInitialized() => Games.Events += OnEvent;
     public void Dispose() => Games.Events -= OnEvent;
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && string.IsNullOrEmpty(name))
+        {
+            name = await JS.InvokeAsync<string>("fiaUtil.lsGet", "fia-name");
+            if (!string.IsNullOrEmpty(name)) StateHasChanged();
+        }
+    }
+
     private void OnEvent(GameEvent e) => InvokeAsync(StateHasChanged);
 
-    private void CreateAndGo(bool isPrivate)
+    private async Task CreateAndGo(bool isPrivate)
     {
         if (!EnsureName()) return;
         var g = Games.Create(isPrivate);
-        Go(g.Code);
+        await Go(g.Code);
     }
 
-    private void JoinByCode()
+    private async Task JoinByCode()
     {
         if (string.IsNullOrWhiteSpace(joinCode)) { error = "Ange en spelkod."; return; }
-        JoinGame(joinCode.Trim().ToUpperInvariant());
+        await JoinGame(joinCode.Trim().ToUpperInvariant());
     }
 
-    private void JoinGame(string code)
+    private async Task JoinGame(string code)
     {
         if (!EnsureName()) return;
         if (Games.Get(code) is null) { error = "Spelet hittades inte."; return; }
-        Go(code);
+        await Go(code);
     }
 
     private bool EnsureName()
@@ -93,6 +103,9 @@
         return true;
     }
 
-    private void Go(string code)
-        => Nav.NavigateTo($"/game/{code}?name={Uri.EscapeDataString(name.Trim())}");
+    private async Task Go(string code)
+    {
+        await JS.InvokeVoidAsync("fiaUtil.lsSet", "fia-name", name.Trim());
+        Nav.NavigateTo($"/game/{code}?name={Uri.EscapeDataString(name.Trim())}");
+    }
 }

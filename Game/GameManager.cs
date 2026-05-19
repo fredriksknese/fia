@@ -60,6 +60,20 @@ public sealed class GameManager
         }
     }
 
+    /// <summary>Reconnect an existing player (e.g. after a browser refresh).</summary>
+    public (GameState game, Player player)? Rejoin(string code, string playerId)
+    {
+        var g = Get(code);
+        var p = g?.Players.FirstOrDefault(x => x.Id == playerId);
+        if (g is null || p is null) return null;
+        if (!p.Connected)
+        {
+            p.Connected = true;
+            Raise(g.Code, "state");
+        }
+        return (g, p);
+    }
+
     public void SetConnected(string code, string playerId, bool connected)
     {
         var g = Get(code);
