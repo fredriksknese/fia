@@ -16,7 +16,13 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.Headers["ngrok-skip-browser-warning"] = "ok";
+    await next();
+});
+
+// No HTTPS redirect: ngrok terminates TLS and forwards plain HTTP.
 app.UseStaticFiles();
 app.UseAntiforgery();
 

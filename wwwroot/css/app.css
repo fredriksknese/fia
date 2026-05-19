@@ -102,6 +102,9 @@ input {
 }
 .panel.win { font-size: 1.1rem; }
 .share { display: flex; gap: .5rem; margin: .6rem 0; }
+.qr { display: flex; justify-content: center; margin: .8rem 0 .4rem; }
+.qr > div { background: #fff; padding: 10px; border-radius: 10px; line-height: 0; }
+.qr img, .qr canvas { display: block; }
 .share input { font-size: .8rem; }
 
 .sidebar {

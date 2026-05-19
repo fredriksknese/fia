@@ -249,6 +249,18 @@
         copy(text) { navigator.clipboard && navigator.clipboard.writeText(text); },
         scrollBottom(id) { const e = document.getElementById(id); if (e) e.scrollTop = e.scrollHeight; },
         lsGet(key) { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } },
-        lsSet(key, val) { try { localStorage.setItem(key, val); } catch (e) { } }
+        lsSet(key, val) { try { localStorage.setItem(key, val); } catch (e) { } },
+        qr(id, text) {
+            const el = document.getElementById(id);
+            if (!el || !window.QRCode) return;
+            if (el.dataset.qr === text) return;   // already rendered for this url
+            el.innerHTML = '';
+            el.dataset.qr = text;
+            new QRCode(el, {
+                text, width: 180, height: 180,
+                colorDark: '#1b1530', colorLight: '#ffffff',
+                correctLevel: QRCode.CorrectLevel.M
+            });
+        }
     };
 })();

@@ -74,6 +74,20 @@ public sealed class GameManager
         return (g, p);
     }
 
+    public void Rename(string code, string playerId, string newName)
+    {
+        var g = Get(code);
+        var p = g?.Players.FirstOrDefault(x => x.Id == playerId);
+        if (g is null || p is null) return;
+        newName = newName.Trim();
+        if (newName.Length == 0 || newName == p.Name) return;
+        if (newName.Length > 20) newName = newName[..20];
+        var old = p.Name;
+        p.Name = newName;
+        SystemChat(g, $"{old} bytte namn till {newName}.");
+        Raise(g.Code, "state");
+    }
+
     public void SetConnected(string code, string playerId, bool connected)
     {
         var g = Get(code);

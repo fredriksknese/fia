@@ -25,11 +25,21 @@ else
                 {
                     <div class="panel">
                         <h2>Väntrum</h2>
+                        @if (me is not null)
+                        {
+                            <div class="share">
+                                <input @bind="editName" @bind:event="oninput"
+                                       maxlength="20" placeholder="Ditt namn" />
+                                <button class="btn small" @onclick="ChangeName">Byt namn</button>
+                            </div>
+                        }
                         <p>Dela länken så vänner kan gå med:</p>
                         <div class="share">
                             <input readonly value="@ShareUrl" />
                             <button class="btn small" @onclick="CopyLink">Kopiera</button>
                         </div>
+                        <div class="qr"><div id="join-qr"></div></div>
+                        <p class="muted">Skanna QR-koden med mobilen för att gå med.</p>
                         <p class="muted">Spelare: @game.Players.Count/4</p>
                         @if (IsHost)
                         {
@@ -136,6 +146,7 @@ else
     private GameState? game;
     private Player? me;
     private string chatText = "";
+    private string editName = "";
     private bool micOn = true, camOn = true;
     private int? lastShownRoll;
     private bool jsReady;
@@ -174,6 +185,7 @@ else
 
         if (joined is null) return;
         (game, me) = joined.Value;
+        editName = me.Name;
         await JS.InvokeVoidAsync("fiaUtil.lsSet", $"fia-pid-{Code}", me.Id);
         if (!string.IsNullOrWhiteSpace(me.Name))
             await JS.InvokeVoidAsync("fiaUtil.lsSet", "fia-name", me.Name);
@@ -234,6 +246,9 @@ else
         };
         await JS.InvokeVoidAsync("fia3d.render", dto);
 
+        if (game.Phase == GamePhase.Lobby)
+            await JS.InvokeVoidAsync("fiaUtil.qr", "join-qr", ShareUrl);
+
         if (game.LastRoll is int roll && roll != lastShownRoll)
         {
             lastShownRoll = roll;
@@ -250,6 +265,13 @@ else
         if (!jsReady || game is null || me is null) return;
         var peers = game.Players.Where(p => p.Id != me.Id).Select(p => p.Id).ToArray();
         await JS.InvokeVoidAsync("fiaRtc.syncPeers", peers, me.Id);
+    }
+
+    private async Task ChangeName()
+    {
+        if (me is null || string.IsNullOrWhiteSpace(editName)) return;
+        Games.Rename(Code, me.Id, editName);
+        await JS.InvokeVoidAsync("fiaUtil.lsSet", "fia-name", me.Name);
     }
 
     private void Roll() { if (IsMyTurn) Games.Roll(Code, me!.Id); }
